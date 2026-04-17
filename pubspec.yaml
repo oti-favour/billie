@@ -1,0 +1,48 @@
+name: billtracker
+description: "Billie — local-first bill tracker with Riverpod and reminders."
+publish_to: "none"
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # Riverpod wires app-wide state (bills + settings) into widgets without prop drilling.
+  flutter_riverpod: ^2.6.1
+  # Local notifications fire reminders even when the app is in the background (OS permitting).
+  flutter_local_notifications: ^19.0.0
+  # The notification plugin schedules using TZDateTime; this package supplies IANA zones.
+  timezone: ^0.10.0
+  # Resolves the device’s real zone name so reminders match the user’s clock (not just UTC offset).
+  flutter_timezone: ^4.1.0
+  # Local NoSQL boxes for offline-first user data, bills, and categories.
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  # Resolves a writable app documents directory for Hive on each platform.
+  path_provider: ^2.1.5
+  # Human-readable currency/date strings (e.g. “Apr 15”) consistent across the UI.
+  intl: ^0.20.2
+  # Loads “Poppins” from Google Fonts to echo the soft-modern reference visuals.
+  google_fonts: ^6.2.1
+  # Stable unique ids for bills and for mapping notification ids deterministically.
+  uuid: ^4.5.1
+  # Micro-interactions and staggered entrance animations without heavy boilerplate.
+  flutter_animate: ^4.5.2
+  # Skeleton placeholders so first paint feels intentional while Hive resolves.
+  shimmer: ^3.0.0
+  # Top-positioned toasts with custom styling + optional actions (e.g. Undo).
+  another_flushbar: ^1.12.32
+  # Duotone / fill icon styles read more “product” than default Material glyphs.
+  phosphor_flutter: ^2.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
