@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 /// Used for bill form pushes so navigation matches the rest of the visual polish.
 Route<T> billieFadeSlideRoute<T extends Object?>(Widget page) {
   return PageRouteBuilder<T>(
+    opaque: true,
     pageBuilder: (context, animation, secondaryAnimation) => page,
     transitionDuration: const Duration(milliseconds: 320),
     reverseTransitionDuration: const Duration(milliseconds: 260),

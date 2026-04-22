@@ -1,27 +1,30 @@
-import 'dart:async';
-
 import 'package:billtracker/models/bill.dart';
 import 'package:billtracker/models/income_frequency.dart';
 import 'package:billtracker/navigation/billie_routes.dart';
+import 'package:billtracker/navigation/billr_shell_nav.dart';
 import 'package:billtracker/providers/bills_provider.dart';
 import 'package:billtracker/providers/categories_provider.dart';
+import 'package:billtracker/providers/notifications_provider.dart';
 import 'package:billtracker/providers/shell_tab_provider.dart';
 import 'package:billtracker/providers/user_profile_provider.dart';
+import 'package:billtracker/screens/ask_billie_screen.dart';
 import 'package:billtracker/screens/bill_form_screen.dart';
-import 'package:billtracker/theme/app_theme.dart';
+import 'package:billtracker/screens/notifications_screen.dart';
+import 'package:billtracker/theme/billr_theme.dart';
 import 'package:billtracker/theme/bill_card_tokens.dart';
 import 'package:billtracker/utils/bill_urgency.dart';
-import 'package:billtracker/utils/category_phosphor_icons.dart';
+import 'package:billtracker/utils/money_format.dart';
+import 'package:billtracker/utils/category_lucide_icons.dart';
 import 'package:billtracker/widgets/app_feedback.dart';
+import 'package:billtracker/widgets/bottom_nav.dart';
+import 'package:billtracker/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
-import 'package:shimmer/shimmer.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 
-/// Primary “at a glance” home: greeting, monthly health, upcoming bills.
+/// Billr-style home: greeting, hero “left after bills”, summary cards, upcoming list.
 ///
 /// **Month rule:** bills whose [Bill.nextDueDate] falls in the focused month count toward totals.
 class DashboardScreen extends ConsumerStatefulWidget {
@@ -32,34 +35,120 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
-  DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  /// Brief shimmer on first mount so the screen feels “alive” even when Hive resolves instantly.
-  bool _showShimmer = true;
-  /// Cancellable timer: avoids pending timers in widget tests when the tree is torn down early.
-  Timer? _shimmerEndTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _shimmerEndTimer = Timer(const Duration(milliseconds: 420), () {
-      if (mounted) setState(() => _showShimmer = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _shimmerEndTimer?.cancel();
-    super.dispose();
-  }
+  /// Calendar month anchor (no month picker in Billr dashboard export).
+  DateTime _monthAnchor() => DateTime(DateTime.now().year, DateTime.now().month);
 
   bool _inMonth(DateTime d, DateTime m) => d.year == m.year && d.month == m.month;
 
-  List<Bill> _billsInMonth(List<Bill> all) => all.where((b) => _inMonth(b.nextDueDate, _focusedMonth)).toList();
+  List<Bill> _billsInMonthFor(List<Bill> all, DateTime month) =>
+      all.where((b) => _inMonth(b.nextDueDate, month)).toList();
 
-  Color _healthColor(double left, double income) {
-    if (left < 0) return AppColors.danger;
-    if (income > 0 && left < income * 0.1) return AppColors.warning;
-    return AppColors.success;
+  List<Bill> _billsInMonth(List<Bill> all) => _billsInMonthFor(all, _monthAnchor());
+
+  /// Unpaid bills due in [month] → "left after bills" vs monthly income.
+  double _leftAfterBills(List<Bill> all, DateTime month, double incomeMonthly) {
+    final unpaid = _billsInMonthFor(all, month).where((b) => !b.isPaid);
+    final due = unpaid.fold<double>(0, (a, b) => a + b.amount);
+    return incomeMonthly - due;
+  }
+
+  /// Export-style MoM pill under the hero figure ([AppText] / [AppColors] only).
+  Widget _monthOverMonthTrendChip({
+    required double leftThisMonth,
+    required double leftPrevMonth,
+  }) {
+    const eps = 0.01;
+    final delta = leftThisMonth - leftPrevMonth;
+    if (delta.abs() < eps && leftThisMonth.abs() < eps) {
+      return _TrendPill(
+        background: AppColors.textMuted.withValues(alpha: 0.2),
+        foreground: AppColors.textSecondary,
+        icon: LucideIcons.minus,
+        label: 'Same as last month',
+      );
+    }
+    if (leftPrevMonth.abs() < eps) {
+      final improved = leftThisMonth > eps;
+      return _TrendPill(
+        background: AppColors.success.withValues(alpha: 0.12),
+        foreground: AppColors.success,
+        icon: LucideIcons.arrowUpRight,
+        label: improved ? 'Up from last month' : 'Same as last month',
+      );
+    }
+    final deltaPct = (delta / leftPrevMonth.abs()) * 100;
+    if (deltaPct >= 0.5) {
+      return _TrendPill(
+        background: AppColors.success.withValues(alpha: 0.12),
+        foreground: AppColors.success,
+        icon: LucideIcons.arrowUpRight,
+        label: '${deltaPct.round()}% more than last month',
+      );
+    }
+    if (deltaPct <= -0.5) {
+      return _TrendPill(
+        background: AppColors.warning.withValues(alpha: 0.12),
+        foreground: AppColors.warning,
+        icon: LucideIcons.arrowDownRight,
+        label: '${(-deltaPct).round()}% less than last month',
+      );
+    }
+    return _TrendPill(
+      background: AppColors.textMuted.withValues(alpha: 0.2),
+      foreground: AppColors.textSecondary,
+      icon: LucideIcons.minus,
+      label: 'Same as last month',
+    );
+  }
+
+  String _greetingLine() {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning,';
+    if (h < 17) return 'Good afternoon,';
+    return 'Good evening,';
+  }
+
+  String _displayName(String? firstName) {
+    final t = firstName?.trim() ?? '';
+    return t.isEmpty ? 'there' : t;
+  }
+
+  String _dueLine(Bill bill) {
+    if (bill.isPaid) {
+      return 'Paid · ${DateFormat.yMMMd().format(bill.nextDueDate)}';
+    }
+    final d = daysUntilDue(bill.nextDueDate);
+    if (d < 0) return 'Overdue ${-d}d';
+    if (d == 0) return 'Due today';
+    return 'Due ${DateFormat.MMMd().format(bill.nextDueDate)}';
+  }
+
+  Future<void> _togglePaidFromRow(BuildContext context, Bill b) async {
+    HapticFeedback.mediumImpact();
+    final wasPaid = b.isPaid;
+    await ref.read(billsProvider.notifier).togglePaid(b.id);
+    if (!context.mounted) return;
+    final overlayCtx = Navigator.of(context).overlay?.context;
+    if (overlayCtx == null || !overlayCtx.mounted) return;
+    if (wasPaid) {
+      await AppFeedback.billMarkedUnpaid(overlayCtx);
+    } else {
+      await AppFeedback.billMarkedPaid(overlayCtx);
+    }
+  }
+
+  (String statusLabel, Color statusColor) _statusForBill(Bill bill) {
+    if (bill.isPaid) return ('PAID', AppColors.success);
+    switch (billUrgency(bill)) {
+      case BillUrgency.overdue:
+        return ('OVERDUE', AppColors.danger);
+      case BillUrgency.dueSoon:
+        return ('DUE SOON', AppColors.warning);
+      case BillUrgency.ok:
+        return ('ON TRACK', AppColors.primaryLight);
+      case BillUrgency.paid:
+        return ('PAID', AppColors.success);
+    }
   }
 
   @override
@@ -68,507 +157,347 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final user = ref.watch(userProfileProvider);
     ref.watch(categoriesProvider);
     final catNotifier = ref.read(categoriesProvider.notifier);
+
+    final anchor = _monthAnchor();
+    final prevAnchor = DateTime(anchor.year, anchor.month - 1);
     final inMonth = _billsInMonth(bills);
     final unpaidMonth = inMonth.where((b) => !b.isPaid).toList();
     final billsDueTotal = unpaidMonth.fold<double>(0, (a, b) => a + b.amount);
     final incomeMonthly = user == null ? 0.0 : monthlyIncomeEquivalent(user.incomeAmount, user.incomeFrequency);
     final left = incomeMonthly - billsDueTotal;
-    final health = _healthColor(left, incomeMonthly);
-    final name = user?.firstName.trim().isNotEmpty == true ? user!.firstName : 'there';
-    final monthTitle = DateFormat.yMMMM().format(_focusedMonth);
+    final leftPrevMonth = _leftAfterBills(bills, prevAnchor, incomeMonthly);
+
     final currency = user?.currencyCode ?? 'USD';
     final money = NumberFormat.simpleCurrency(name: currency);
+    final heroParts = currencyMainFractionParts(money, currency, left);
+    final purpleParts = currencyMainFractionParts(money, currency, billsDueTotal);
+    final greenParts = currencyMainFractionParts(money, currency, left);
+    final billCount = unpaidMonth.length;
+    final billCountLabel = '$billCount ${billCount == 1 ? 'bill' : 'bills'}';
 
     final upcoming = bills.where((b) => !b.isPaid).toList()
       ..sort((a, b) => a.nextDueDate.compareTo(b.nextDueDate));
+    final slice = upcoming.take(8).toList();
 
-    final t = Theme.of(context).textTheme;
+    final displayName = _displayName(user?.firstName);
+    final unreadCount = ref.watch(unreadInAppNotificationCountProvider);
+    final topPad = MediaQuery.paddingOf(context).top + 20;
 
-    return ColoredBox(
-      color: AppColors.background,
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: _Header(
-              greeting: "Hey $name, here's your $monthTitle",
-              onSettings: () => ref.read(shellTabIndexProvider.notifier).state = 3,
-              onPrevMonth: () => setState(() => _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month - 1)),
-              onNextMonth: () => setState(() => _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + 1)),
-            ),
-          ),
-          // Extra horizontal padding + bottom inset so content clears FAB and feels less cramped.
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
-            sliver: SliverToBoxAdapter(
-              child: _showShimmer
-                  ? _DashboardShimmer()
-                  : Column(
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ListView(
+            padding: EdgeInsets.fromLTRB(0, topPad, 0, 120),
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Positioned(
+                    top: -80,
+                    left: -40,
+                    child: _HeaderRadialGlow(),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 40),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Monthly snapshot',
-                          style: t.labelLarge?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w600),
-                        ).animate().fadeIn(duration: 280.ms).slideY(begin: 0.04, curve: Curves.easeOutCubic),
-                        const SizedBox(height: 16),
-                        _SummaryCard(
-                              income: incomeMonthly,
-                              billsTotal: billsDueTotal,
-                              left: left,
-                              accent: health,
-                              format: money,
-                            )
-                            .animate()
-                            .fadeIn(duration: 360.ms, delay: 80.ms)
-                            .slideY(begin: 0.06, curve: Curves.easeOutCubic),
-                        const SizedBox(height: 36),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Upcoming bills', style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                            TextButton(
-                              onPressed: () => ref.read(shellTabIndexProvider.notifier).state = 1,
-                              child: const Text('See all'),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_greetingLine(), style: AppText.label.copyWith(fontSize: 13)),
+                                Text(
+                                  displayName,
+                                  style: AppText.title.copyWith(fontSize: 20, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Tooltip(
+                                  message: 'Ask Billie',
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        Navigator.of(context, rootNavigator: true)
+                                            .push(billieFadeSlideRoute(const AskBillieScreen()));
+                                      },
+                                      customBorder: const CircleBorder(),
+                                      child: Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          color: AppColors.card,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: const Icon(LucideIcons.sparkles, size: 18, color: AppColors.primaryLight),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Tooltip(
+                                  message: unreadCount > 0 ? 'Notifications ($unreadCount unread)' : 'Notifications',
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        openNotificationsScreen(context);
+                                      },
+                                      customBorder: const CircleBorder(),
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Container(
+                                            width: 44,
+                                            height: 44,
+                                            decoration: BoxDecoration(
+                                              color: AppColors.card,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: AppColors.primaryLight.withValues(alpha: 0.12)),
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: const Icon(LucideIcons.bell, size: 18, color: AppColors.primaryLight),
+                                          ),
+                                          if (unreadCount > 0)
+                                            Positioned(
+                                              right: 2,
+                                              top: 2,
+                                              child: IgnorePointer(
+                                                child: Container(
+                                                  width: 10,
+                                                  height: 10,
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.danger,
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(color: AppColors.background, width: 2),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
-                        ).animate().fadeIn(duration: 320.ms, delay: 120.ms),
-                        const SizedBox(height: 14),
-                        if (upcoming.isEmpty)
-                          const _DashboardEmptyState()
-                              .animate()
-                              .fadeIn(duration: 400.ms, delay: 160.ms)
-                              .slideY(begin: 0.05, curve: Curves.easeOutCubic)
-                        else
-                          ...upcoming.take(8).toList().asMap().entries.map(
-                                (e) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 14),
-                                  child: _UpcomingTile(
-                                    bill: e.value,
-                                    index: e.key,
-                                    categoryIcon: categoryPhosphorIcon(
-                                      catNotifier.byId(e.value.categoryId)?.iconKey ?? 'category',
-                                    ),
-                                    categoryName: catNotifier.byId(e.value.categoryId)?.name ?? 'Other',
-                                    money: money,
-                                    onTap: () => Navigator.of(context).push<void>(
-                                          billieFadeSlideRoute(BillFormScreen(existing: e.value)),
-                                        ),
-                                    onPaid: () async {
-                                      await ref.read(billsProvider.notifier).markPaid(e.value.id);
-                                      if (context.mounted) await AppFeedback.billMarkedPaid(context);
-                                    },
+                        ),
+                        const SizedBox(height: 36),
+                        Text('LEFT AFTER BILLS', style: AppText.kicker.copyWith(fontSize: 12)),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              money.currencySymbol,
+                              style: AppText.title.copyWith(fontSize: 20, color: AppColors.textSecondary),
+                            ),
+                            Text(heroParts.$1, style: AppText.hero),
+                            if (heroParts.$2.isNotEmpty)
+                              Text(
+                                heroParts.$2,
+                                style: AppText.title.copyWith(
+                                  fontSize: 24,
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        _monthOverMonthTrendChip(leftThisMonth: left, leftPrevMonth: leftPrevMonth),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  children: [
+                    SummaryCardPurple(
+                      label: 'Total bills this month',
+                      currencySymbol: money.currencySymbol,
+                      amount: purpleParts.$1,
+                      cents: purpleParts.$2,
+                      trailing: billCountLabel,
+                    ),
+                    const SizedBox(height: 14),
+                    SummaryCardGreen(
+                      currencySymbol: money.currencySymbol,
+                      amount: greenParts.$1,
+                      cents: greenParts.$2,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  children: [
+                    SectionHeader(
+                      title: 'Upcoming bills',
+                      trailing: 'See all',
+                      onTrailingTap: () => ref.read(shellTabIndexProvider.notifier).state = 1,
+                    ),
+                    if (slice.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'No upcoming bills. Tap + to add one.',
+                          style: AppText.body.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w500),
+                        ),
+                      )
+                    else
+                      ...slice.map(
+                        (b) {
+                          final iconKey = catNotifier.byId(b.categoryId)?.iconKey ?? 'category';
+                          final accent = billUrgencyAccentColor(b);
+                          final st = _statusForBill(b);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Material(
+                              color: Colors.transparent,
+                              child: wrapBillRowInteractionHints(
+                                context: context,
+                                isPaid: b.isPaid,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(18),
+                                  onTap: () => showBillFormSheet(context, existing: b),
+                                  onLongPress: () => _togglePaidFromRow(context, b),
+                                  child: BillRow(
+                                    name: b.name,
+                                    due: _dueLine(b),
+                                    amount: b.amount,
+                                    formattedAmount: formatMoneyAdaptive(currency, b.amount),
+                                    icon: categoryLucideIcon(iconKey),
+                                    color: accent,
+                                    statusLabel: st.$1,
+                                    statusColor: st.$2,
                                   ),
                                 ),
                               ),
-                      ],
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Skeleton placeholders: communicates “loading” without implying an error state.
-class _DashboardShimmer extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Shimmer.fromColors(
-      baseColor: AppColors.surfaceVariant,
-      highlightColor: AppColors.card.withValues(alpha: 0.9),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(height: 14, width: 140, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8))),
-          const SizedBox(height: 20),
-          Container(
-            height: 160,
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(AppDimens.radiusMd)),
-          ),
-          const SizedBox(height: 28),
-          Container(height: 14, width: 120, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8))),
-          const SizedBox(height: 14),
-          ...List.generate(
-            3,
-            (_) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Container(
-                height: 72,
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(AppDimens.radiusMd)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DashboardEmptyState extends StatelessWidget {
-  const _DashboardEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        border: Border.all(color: AppColors.outlineMuted),
-        boxShadow: AppShadows.cardPurple,
-      ),
-      child: Column(
-        children: [
-          PhosphorIcon(PhosphorIconsDuotone.receipt, color: AppColors.secondary, size: 72, duotoneSecondaryColor: AppColors.primary),
-          const SizedBox(height: 20),
-          Text('No bills yet', style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-          const SizedBox(height: 8),
-          Text(
-            'Tap + to add your first bill',
-            textAlign: TextAlign.center,
-            style: t.bodyMedium?.copyWith(color: AppColors.textSecondary),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({
-    required this.greeting,
-    required this.onSettings,
-    required this.onPrevMonth,
-    required this.onNextMonth,
-  });
-
-  final String greeting;
-  final VoidCallback onSettings;
-  final VoidCallback onPrevMonth;
-  final VoidCallback onNextMonth;
-
-  @override
-  Widget build(BuildContext context) {
-    // Gradient: deep purple into the page background so the hero doesn’t feel like a hard cut.
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [AppColors.headerGradientStart, AppColors.headerGradientEnd],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomCenter,
-        ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(AppDimens.radiusLg)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: onSettings,
-                    icon: PhosphorIcon(PhosphorIconsRegular.gearSix, color: AppColors.textPrimary, size: 26),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: onPrevMonth,
-                    icon: PhosphorIcon(PhosphorIconsRegular.caretLeft, color: AppColors.textPrimary, size: 26),
-                  ),
-                  IconButton(
-                    onPressed: onNextMonth,
-                    icon: PhosphorIcon(PhosphorIconsRegular.caretRight, color: AppColors.textPrimary, size: 26),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Text(
-                  greeting,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
+                            ),
+                          );
+                        },
                       ),
+                  ],
                 ),
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Summary numbers count up on first paint — makes totals feel “computed live” rather than static text.
-class _SummaryCard extends StatefulWidget {
-  const _SummaryCard({
-    required this.income,
-    required this.billsTotal,
-    required this.left,
-    required this.accent,
-    required this.format,
-  });
-
-  final double income;
-  final double billsTotal;
-  final double left;
-  final Color accent;
-  final NumberFormat format;
-
-  @override
-  State<_SummaryCard> createState() => _SummaryCardState();
-}
-
-class _SummaryCardState extends State<_SummaryCard> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))
-      ..forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        final p = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic).value;
-        final inc = widget.income * p;
-        final bills = widget.billsTotal * p;
-        final left = widget.left * p;
-        return Container(
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-            border: Border.all(color: AppColors.outlineMuted),
-            boxShadow: AppShadows.cardPurple,
-          ),
-          padding: const EdgeInsets.all(AppDimens.cardPadding),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Income (monthly view)',
-                      style: t.labelMedium?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                  Text(
-                    widget.format.format(inc),
-                    style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Bills due this month',
-                      style: t.labelMedium?.copyWith(color: AppColors.textSecondary, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                  Text(
-                    widget.format.format(bills),
-                    style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: AppColors.textPrimary),
-                  ),
-                ],
-              ),
-              const Divider(height: 36, color: AppColors.outlineMuted),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Left after bills',
-                      style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                    ),
-                  ),
-                  Text(
-                    widget.format.format(left),
-                    style: billieHeroNumberStyle(fontSize: 30, color: widget.accent, weight: FontWeight.w800),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// Bill row: left urgency strip + tinted category glyph + bold amount + elastic check interaction.
-class _UpcomingTile extends ConsumerStatefulWidget {
-  const _UpcomingTile({
-    required this.bill,
-    required this.index,
-    required this.categoryIcon,
-    required this.categoryName,
-    required this.money,
-    required this.onTap,
-    required this.onPaid,
-  });
-
-  final Bill bill;
-  final int index;
-  final IconData categoryIcon;
-  final String categoryName;
-  final NumberFormat money;
-  final VoidCallback onTap;
-  final Future<void> Function() onPaid;
-
-  @override
-  ConsumerState<_UpcomingTile> createState() => _UpcomingTileState();
-}
-
-class _UpcomingTileState extends ConsumerState<_UpcomingTile> with SingleTickerProviderStateMixin {
-  late final AnimationController _checkPop;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkPop = AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
-  }
-
-  @override
-  void dispose() {
-    _checkPop.dispose();
-    super.dispose();
-  }
-
-  Future<void> _handlePaid() async {
-    await HapticFeedback.lightImpact();
-    await _checkPop.forward(from: 0);
-    await widget.onPaid();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final days = daysUntilDue(widget.bill.nextDueDate);
-    final duePhrase = widget.bill.isPaid
-        ? 'Paid'
-        : days == 0
-            ? 'Due today'
-            : days > 0
-                ? 'Due in $days days'
-                : '${-days} days overdue';
-
-    final accent = billUrgencyAccentColor(widget.bill);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        child: Ink(
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-            border: Border.all(color: AppColors.outlineMuted),
-            boxShadow: AppShadows.cardPurple,
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-            // Stack + positioned strip: [Row]+[CrossAxisAlignment.stretch] under a [Column] gets
-            // infinite max height and fails layout; [IntrinsicHeight]+[Expanded] under-measures height.
-            child: Stack(
-              clipBehavior: Clip.hardEdge,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 20, 20),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: billCategoryIconDecoration(accent),
-                        child: PhosphorIcon(
-                          widget.categoryIcon,
-                          color: billCategoryIconForeground(accent),
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.bill.name,
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${widget.categoryName} • $duePhrase',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        widget.money.format(widget.bill.amount),
-                        textAlign: TextAlign.right,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary,
-                            ),
-                      ),
-                      if (!widget.bill.isPaid) ...[
-                        const SizedBox(width: 4),
-                        ScaleTransition(
-                          // easeOutBack gives a satisfying “bounce” without overshooting past 1.0 like elastic curves can.
-                          scale: Tween<double>(begin: 1, end: 1.28).animate(
-                            CurvedAnimation(parent: _checkPop, curve: Curves.easeOutBack),
-                          ),
-                          child: IconButton(
-                            tooltip: 'Mark paid',
-                            onPressed: _handlePaid,
-                            icon: PhosphorIcon(
-                              PhosphorIconsFill.checkCircle,
-                              color: AppColors.success,
-                              size: 28,
-                            ),
-                          ),
-                        ),
-                      ],
+          Positioned(
+            right: 24,
+            bottom: 108,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: () => showBillFormSheet(context),
+                borderRadius: BorderRadius.circular(16),
+                child: Ink(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(color: AppColors.primary.withValues(alpha: 0.5), blurRadius: 30, offset: const Offset(0, 10)),
                     ],
                   ),
+                  child: const Icon(LucideIcons.plus, color: Colors.white, size: 26),
                 ),
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 4,
-                  child: ColoredBox(color: accent),
-                ),
-              ],
+              ),
             ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: BottomNav(
+              active: 'home',
+              onTabSelected: (id) {
+                HapticFeedback.selectionClick();
+                ref.read(shellTabIndexProvider.notifier).state = billrBottomNavToShellIndex(id);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrendPill extends StatelessWidget {
+  const _TrendPill({
+    required this.background,
+    required this.foreground,
+    required this.icon,
+    required this.label,
+  });
+
+  final Color background;
+  final Color foreground;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(100),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: foreground),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: AppText.chip.copyWith(fontSize: 11, color: foreground, letterSpacing: 0),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Matches export dashboard radial wash (uses [AppColors.primary] only, no new palette).
+class _HeaderRadialGlow extends StatelessWidget {
+  const _HeaderRadialGlow();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        width: 320,
+        height: 320,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              AppColors.primary.withValues(alpha: 0.45),
+              AppColors.primary.withValues(alpha: 0.12),
+              Colors.transparent,
+            ],
+            stops: const [0, 0.4, 0.7],
           ),
         ),
       ),
-    ).animate().fadeIn(duration: 380.ms, delay: (160 + widget.index * 100).ms).slideY(begin: 0.07, curve: Curves.easeOutCubic);
+    );
   }
 }

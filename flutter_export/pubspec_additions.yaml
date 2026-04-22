@@ -1,0 +1,7 @@
+# Merge these into your Flutter project's pubspec.yaml under `dependencies:`
+
+dependencies:
+  flutter:
+    sdk: flutter
+  google_fonts: ^6.2.1
+  lucide_icons: ^0.257.0

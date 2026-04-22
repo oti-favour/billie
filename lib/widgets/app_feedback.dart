@@ -1,7 +1,6 @@
 import 'package:another_flushbar/flushbar.dart';
 import 'package:billtracker/theme/app_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 /// Top-positioned toasts with rounded corners + palette alignment (Flushbar = easy Undo).
@@ -38,6 +37,14 @@ class AppFeedback {
     ).show(context);
   }
 
+  static Future<void> billMarkedUnpaid(BuildContext context) {
+    return _base(
+      message: 'Bill marked unpaid',
+      accent: AppColors.primaryLight,
+      icon: PhosphorIcon(PhosphorIconsRegular.circleDashed, color: AppColors.primaryLight, size: 22),
+    ).show(context);
+  }
+
   static Future<void> billAdded(BuildContext context) {
     return _base(
       message: 'Bill added successfully',
@@ -49,8 +56,8 @@ class AppFeedback {
   static Future<void> billUpdated(BuildContext context) {
     return _base(
       message: 'Bill updated',
-      accent: AppColors.secondary,
-      icon: PhosphorIcon(PhosphorIconsRegular.pencilSimple, color: AppColors.secondary, size: 22),
+      accent: AppColors.primaryLight,
+      icon: PhosphorIcon(PhosphorIconsRegular.pencilSimple, color: AppColors.primaryLight, size: 22),
     ).show(context);
   }
 
@@ -75,7 +82,7 @@ class AppFeedback {
           onUndo();
           bar.dismiss();
         },
-        child: Text('Undo', style: GoogleFonts.dmSans(color: AppColors.secondary, fontWeight: FontWeight.w700)),
+        child: Text('Undo', style: AppText.body.copyWith(color: AppColors.primaryLight, fontWeight: FontWeight.w700)),
       ),
     );
     return bar.show(context);
@@ -85,8 +92,8 @@ class AppFeedback {
   static Future<void> allDataCleared(BuildContext context) {
     return _base(
       message: 'All local data cleared',
-      accent: AppColors.secondary,
-      icon: PhosphorIcon(PhosphorIconsFill.broom, color: AppColors.secondary, size: 22),
+      accent: AppColors.primaryLight,
+      icon: PhosphorIcon(PhosphorIconsFill.broom, color: AppColors.primaryLight, size: 22),
       duration: const Duration(seconds: 3),
     ).show(context);
   }

@@ -3,7 +3,7 @@ import 'package:billtracker/theme/app_theme.dart';
 import 'package:billtracker/utils/bill_urgency.dart';
 import 'package:flutter/material.dart';
 
-/// Maps bill urgency to the same accent used for the left strip and category chip tint.
+/// Maps bill urgency to the category chip tint (wallet-style rows share this wash).
 /// Keeps dashboard + bill list visually aligned without duplicating switch logic.
 Color billUrgencyAccentColor(Bill bill) {
   switch (billUrgency(bill)) {
@@ -22,7 +22,7 @@ Color billUrgencyAccentColor(Bill bill) {
 BoxDecoration billCategoryIconDecoration(Color urgencyAccent) {
   return BoxDecoration(
     color: urgencyAccent.withValues(alpha: 0.16),
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(16),
   );
 }
 

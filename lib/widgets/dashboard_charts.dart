@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
-/// Premium card shell: generous padding, ≥16px radius, subtle purple lift shadow.
+/// Premium card shell: 20px insets + radius, glassy 5% white rim, purple lift shadow (depth without new colors).
 class ReferenceCard extends StatelessWidget {
   const ReferenceCard({super.key, required this.child, this.padding = const EdgeInsets.all(AppDimens.cardPadding)});
 
@@ -20,7 +20,11 @@ class ReferenceCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        border: Border.all(color: AppColors.outlineMuted),
+        // Same 1px / 5% white rim as Material cards — reads as a crisp glass edge on dark fills.
+        border: Border.all(
+          width: billieCardGlassBorderSide.width,
+          color: billieCardGlassBorderSide.color,
+        ),
         boxShadow: AppShadows.cardPurple,
       ),
       child: child,
@@ -111,21 +115,21 @@ class SpendingBarChart extends StatelessWidget {
                         children: [
                           _BarColumn(
                             height: h(income),
-                            color: AppColors.chartIncome,
+                            color: BillieCompat.chartIncome,
                             amount: income,
                             caption: 'INCOME',
                             moneyFmt: moneyFmt,
                           ),
                           _BarColumn(
                             height: h(expenses),
-                            color: AppColors.chartExpense,
+                            color: BillieCompat.chartExpense,
                             amount: expenses,
                             caption: 'EXPENSES',
                             moneyFmt: moneyFmt,
                           ),
                           _BarColumn(
                             height: h(leftAmount),
-                            color: AppColors.chartLeft,
+                            color: BillieCompat.chartLeft,
                             amount: leftAmount,
                             caption: 'LEFT',
                             moneyFmt: moneyFmt,
@@ -281,7 +285,7 @@ class DonutExpenseChart extends StatelessWidget {
   }
 
   static final List<DonutSegment> placeholderSegments = [
-    DonutSegment(value: 1, color: AppColors.surfaceVariant),
+    DonutSegment(value: 1, color: AppColors.cardElevated),
   ];
 }
 

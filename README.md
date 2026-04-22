@@ -1,16 +1,36 @@
-# billtracker
+# Billie (billtracker)
 
-A new Flutter project.
+Local-first bill tracker built with Flutter, Riverpod, and Hive.
 
-## Getting Started
+## Ask Billie (AI chat)
 
-This project is a starting point for a Flutter application.
+The home screen includes a sparkle button that opens **Ask Billie**, an assistant that calls the [OpenAI Chat Completions API](https://platform.openai.com/docs/api-reference/chat) using your bills and profile as context.
 
-A few resources to get you started if this is your first Flutter project:
+**API key (required for real replies):** do not commit secrets. Pick one approach:
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+1. **Dart define** (works for `flutter run` and `flutter build`):
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+   ```bash
+   flutter run --dart-define=OPENAI_API_KEY=sk-your-key-here
+   ```
+
+2. **Define-from-file** (Flutter 3.7+): create a JSON file (e.g. `secrets.json`) in the project root, add it to `.gitignore` (already listed), then:
+
+   ```json
+   {"OPENAI_API_KEY": "sk-your-key-here"}
+   ```
+
+   ```bash
+   flutter run --dart-define-from-file=secrets.json
+   ```
+
+The default model is `gpt-4o-mini` (see `lib/services/openai_chat_service.dart`). The assistant answers from your local data only; it does not add or edit bills automatically.
+
+## Getting started
+
+```bash
+flutter pub get
+flutter run
+```
+
+For more on Flutter development, see the [Flutter documentation](https://docs.flutter.dev/).

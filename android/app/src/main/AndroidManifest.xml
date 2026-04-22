@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- OpenAI HTTPS (Ask Billie) in release/profile builds. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- POST_NOTIFICATIONS: Android 13+ requires runtime permission before showing reminders. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- RECEIVE_BOOT_COMPLETED: lets the OS re-deliver scheduled work after reboot (plugin handles rescheduling where supported). -->

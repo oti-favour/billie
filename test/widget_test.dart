@@ -27,7 +27,7 @@ void main() {
     }
   });
 
-  testWidgets('App boots into main shell with Dashboard tab', (tester) async {
+  testWidgets('App boots into main shell with Home tab (Billr nav)', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -40,6 +40,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('Dashboard'), findsWidgets);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('LEFT AFTER BILLS'), findsOneWidget);
   });
 }

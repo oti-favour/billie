@@ -1,15 +1,15 @@
 import 'package:billtracker/providers/user_profile_provider.dart';
+import 'package:billtracker/screens/onboarding/onboarding_shell.dart';
 import 'package:billtracker/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:lucide_icons/lucide_icons.dart';
 
-/// Captures a friendly first name used in dashboard greetings.
+/// Step 1 of 4 — display name for greetings.
 class OnboardingNameScreen extends ConsumerStatefulWidget {
-  const OnboardingNameScreen({super.key, required this.onContinue, required this.onBack});
+  const OnboardingNameScreen({super.key, required this.onContinue});
 
   final VoidCallback onContinue;
-  final VoidCallback onBack;
 
   @override
   ConsumerState<OnboardingNameScreen> createState() => _OnboardingNameScreenState();
@@ -27,7 +27,7 @@ class _OnboardingNameScreenState extends ConsumerState<OnboardingNameScreen> {
   Future<void> _submit() async {
     final n = _name.text.trim();
     if (n.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter your first name')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter your name')));
       return;
     }
     await ref.read(userProfileProvider.notifier).ensureProfile(firstName: n);
@@ -36,37 +36,95 @@ class _OnboardingNameScreenState extends ConsumerState<OnboardingNameScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.all(AppDimens.paddingScreen),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: IconButton(
-              onPressed: widget.onBack,
-              icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, color: AppColors.textPrimary, size: 26),
+    final filled = _name.text.trim().isNotEmpty;
+    return OnboardingFormShell(
+      step: 1,
+      total: 4,
+      title: 'What should we call you?',
+      sub: 'Your name personalizes your Billie dashboard.',
+      ctaLabel: 'Continue',
+      onCta: _submit,
+      ctaEnabled: filled,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          return Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: constraints.maxWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.primaryLight.withValues(alpha: 0.25)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLight.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.primaryLight.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Icon(LucideIcons.user, size: 16, color: AppColors.primaryLight),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'YOUR NAME',
+                              style: AppText.chip.copyWith(
+                                fontSize: 10,
+                                letterSpacing: 0.5,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            TextField(
+                              controller: _name,
+                              textCapitalization: TextCapitalization.words,
+                              style: AppText.title.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
+                              cursorColor: AppColors.primaryLight,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: false,
+                                fillColor: Colors.transparent,
+                                border: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                errorBorder: InputBorder.none,
+                                focusedErrorBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
+                                hintText: 'Alex Morgan',
+                                hintStyle: AppText.title.copyWith(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                              onChanged: (_) => setState(() {}),
+                              onSubmitted: (_) => filled ? _submit() : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Text('Hey, what should we call you?', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Text(
-            'First name is perfect — we’ll use it to cheer you on in the app.',
-            style: t.bodyMedium?.copyWith(color: Colors.white60),
-          ),
-          const SizedBox(height: 24),
-          TextField(
-            controller: _name,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(labelText: 'First name'),
-            onSubmitted: (_) => _submit(),
-          ),
-          const Spacer(),
-          FilledButton(onPressed: _submit, child: const Text('Next')),
-          const SizedBox(height: 16),
-        ],
+          );
+        },
       ),
     );
   }
