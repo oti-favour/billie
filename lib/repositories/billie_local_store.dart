@@ -6,6 +6,7 @@ import 'package:billtracker/services/hive_bootstrap.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 const _appPrefsKey = 'prefs';
+const _inAppNotifReadIdsKey = 'read_ids';
 const _userProfileKey = 'profile';
 
 /// Central local persistence for Billie (Hive boxes opened in [initBillieHive]).
@@ -14,6 +15,7 @@ class BillieLocalStore {
   Box<UserProfile> get _user => Hive.box<UserProfile>(HiveBoxes.user);
   Box<Bill> get _bills => Hive.box<Bill>(HiveBoxes.bills);
   Box<BillCategoryEntry> get _categories => Hive.box<BillCategoryEntry>(HiveBoxes.categories);
+  Box<dynamic> get _inAppNotifReads => Hive.box(HiveBoxes.inAppNotifReads);
 
   AppPrefs loadAppPrefs() => _app.get(_appPrefsKey) ?? const AppPrefs();
 
@@ -41,4 +43,15 @@ class BillieLocalStore {
   Future<void> saveCategory(BillCategoryEntry c) => _categories.put(c.id, c);
 
   Future<void> deleteCategory(String id) => _categories.delete(id);
+
+  /// Persisted “read” flags for derived in-app notifications ([buildInAppNotificationsFromBills] ids).
+  Set<String> loadInAppNotificationReadIds() {
+    final raw = _inAppNotifReads.get(_inAppNotifReadIdsKey);
+    if (raw is! List) return {};
+    return raw.map((e) => e.toString()).toSet();
+  }
+
+  Future<void> saveInAppNotificationReadIds(Set<String> ids) async {
+    await _inAppNotifReads.put(_inAppNotifReadIdsKey, ids.toList());
+  }
 }

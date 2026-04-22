@@ -22,14 +22,14 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   (IconData icon, Color accent) _iconFor(InAppNotificationKind kind) {
     return switch (kind) {
       InAppNotificationKind.billDue => (LucideIcons.zap, AppColors.warning),
-      InAppNotificationKind.overdue => (LucideIcons.tv, AppColors.danger),
+      InAppNotificationKind.overdue => (LucideIcons.calendarClock, AppColors.danger),
       InAppNotificationKind.budget => (LucideIcons.sparkles, AppColors.success),
       InAppNotificationKind.autopay => (LucideIcons.check, AppColors.primaryLight),
     };
   }
 
   void _onRowTap(InAppNotification n) {
-    ref.read(notificationsProvider.notifier).markRead(n.id);
+    ref.read(inAppNotificationReadIdsProvider.notifier).markRead(n.id);
     final bid = n.billId;
     if (bid == null || !mounted) return;
     final bills = ref.read(billsProvider);
@@ -45,7 +45,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final all = ref.watch(notificationsProvider);
+    final all = ref.watch(inAppNotificationsProvider);
     final filtered = filterInAppNotifications(all, _tab);
     final topPad = MediaQuery.paddingOf(context).top;
 
@@ -85,7 +85,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                 ),
                 TextButton(
                   onPressed: all.any((n) => !n.read)
-                      ? () => ref.read(notificationsProvider.notifier).markAllRead()
+                      ? () {
+                          final ids = all.where((n) => !n.read).map((n) => n.id);
+                          ref.read(inAppNotificationReadIdsProvider.notifier).markAllRead(ids);
+                        }
                       : null,
                   child: Text(
                     'Mark all read',

@@ -1,67 +1,51 @@
 import 'package:billtracker/models/in_app_notification.dart';
+import 'package:billtracker/providers/billie_store_provider.dart';
+import 'package:billtracker/providers/bills_provider.dart';
+import 'package:billtracker/providers/user_profile_provider.dart';
+import 'package:billtracker/utils/in_app_notifications_from_bills.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-List<InAppNotification> _seedNotifications() => const [
-      InAppNotification(
-        id: 'n1',
-        title: 'Electricity due tomorrow',
-        body: r'$84.20 · Pay on time to avoid late fee',
-        timeLabel: 'Now',
-        read: false,
-        kind: InAppNotificationKind.billDue,
-      ),
-      InAppNotification(
-        id: 'n2',
-        title: 'Netflix is overdue',
-        body: r'2 days past due · $15.49',
-        timeLabel: '2h ago',
-        read: false,
-        kind: InAppNotificationKind.overdue,
-      ),
-      InAppNotification(
-        id: 'n3',
-        title: r"You’re $312 under budget",
-        body: 'Great week, Alex — keep it up',
-        timeLabel: 'Yesterday',
-        read: true,
-        kind: InAppNotificationKind.budget,
-      ),
-      InAppNotification(
-        id: 'n4',
-        title: 'Spotify paid automatically',
-        body: r'Auto-pay linked · $9.99',
-        timeLabel: '2d ago',
-        read: true,
-        kind: InAppNotificationKind.autopay,
-      ),
-    ];
-
-final notificationsProvider = StateNotifierProvider<InAppNotificationsNotifier, List<InAppNotification>>((ref) {
-  return InAppNotificationsNotifier();
+/// Hive-backed “read” ids for [inAppNotificationsProvider] rows (derived from bills).
+final inAppNotificationReadIdsProvider =
+    StateNotifierProvider<InAppNotificationReadIdsNotifier, Set<String>>((ref) {
+  return InAppNotificationReadIdsNotifier(ref);
 });
 
-class InAppNotificationsNotifier extends StateNotifier<List<InAppNotification>> {
-  InAppNotificationsNotifier() : super(_seedNotifications());
+class InAppNotificationReadIdsNotifier extends StateNotifier<Set<String>> {
+  InAppNotificationReadIdsNotifier(this._ref)
+      : super(_ref.read(billieLocalStoreProvider).loadInAppNotificationReadIds());
 
-  void markRead(String id) {
-    state = [
-      for (final n in state)
-        if (n.id == id) n.copyWith(read: true) else n,
-    ];
+  final Ref _ref;
+
+  Future<void> markRead(String id) async {
+    if (state.contains(id)) return;
+    state = {...state, id};
+    await _ref.read(billieLocalStoreProvider).saveInAppNotificationReadIds(state);
   }
 
-  void markAllRead() {
-    state = [for (final n in state) n.copyWith(read: true)];
+  Future<void> markAllRead(Iterable<String> ids) async {
+    final add = ids.where((id) => !state.contains(id)).toList();
+    if (add.isEmpty) return;
+    state = {...state, ...add};
+    await _ref.read(billieLocalStoreProvider).saveInAppNotificationReadIds(state);
   }
 }
 
-final unreadInAppNotificationCountProvider = Provider<int>((ref) {
-  return ref.watch(notificationsProvider).where((n) => !n.read).length;
+/// In-app inbox derived from unpaid bills (overdue or due within 3 days).
+final inAppNotificationsProvider = Provider<List<InAppNotification>>((ref) {
+  final bills = ref.watch(billsProvider);
+  final readIds = ref.watch(inAppNotificationReadIdsProvider);
+  final currency = ref.watch(userProfileProvider)?.currencyCode ?? 'USD';
+  return buildInAppNotificationsFromBills(bills, readIds, currency);
 });
 
-/// First unread due/overdue row for the dashboard toast.
+final unreadInAppNotificationCountProvider = Provider<int>((ref) {
+  return ref.watch(inAppNotificationsProvider).where((n) => !n.read).length;
+});
+
+/// First unread bill alert for the floating toast (overdue or due-soon).
 final featuredAlertInAppNotificationProvider = Provider<InAppNotification?>((ref) {
-  for (final n in ref.watch(notificationsProvider)) {
+  for (final n in ref.watch(inAppNotificationsProvider)) {
     if (!n.read && n.kind.isAlert) return n;
   }
   return null;

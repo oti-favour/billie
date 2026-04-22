@@ -12,6 +12,8 @@ abstract final class HiveBoxes {
   static const user = 'billie_user';
   static const bills = 'billie_bills';
   static const categories = 'billie_categories';
+  /// String keys → dynamic values; stores read ids for derived in-app notifications.
+  static const inAppNotifReads = 'billie_inapp_notif_reads';
 }
 
 void _registerAdapters() {
@@ -29,6 +31,7 @@ Future<void> openBillieBoxes() async {
   await Hive.openBox<UserProfile>(HiveBoxes.user);
   await Hive.openBox<Bill>(HiveBoxes.bills);
   await Hive.openBox<BillCategoryEntry>(HiveBoxes.categories);
+  await Hive.openBox(HiveBoxes.inAppNotifReads);
 
   await _seedCategoriesIfEmpty();
 
@@ -67,6 +70,7 @@ Future<void> wipeBillieHive() async {
   await Hive.box<UserProfile>(HiveBoxes.user).clear();
   await Hive.box<Bill>(HiveBoxes.bills).clear();
   await Hive.box<BillCategoryEntry>(HiveBoxes.categories).clear();
+  await Hive.box(HiveBoxes.inAppNotifReads).clear();
   await _seedCategoriesIfEmpty();
   await Hive.box<AppPrefs>(HiveBoxes.app).put(_appPrefsKey, const AppPrefs(onboardingCompleted: false));
 }
