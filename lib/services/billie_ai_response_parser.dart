@@ -73,6 +73,18 @@ BillieAiParsed parseBillieAiResponse(String raw, List<BillCategoryEntry> categor
   }
 }
 
+/// Argument bag for [compute] — keeps parsing off the UI isolate.
+class BillieParseArgs {
+  const BillieParseArgs({required this.raw, required this.categories});
+  final String raw;
+  final List<BillCategoryEntry> categories;
+}
+
+/// Top-level for [compute].
+BillieAiParsed parseBillieAiResponseIsolate(BillieParseArgs args) {
+  return parseBillieAiResponse(args.raw, args.categories);
+}
+
 BillFrequency _parseBillFrequency(String freqStr) {
   switch (freqStr) {
     case 'weekly':

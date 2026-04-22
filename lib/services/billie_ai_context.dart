@@ -4,13 +4,18 @@ import 'package:billtracker/models/bill.dart';
 import 'package:billtracker/models/bill_category.dart';
 import 'package:billtracker/models/income_frequency.dart';
 import 'package:billtracker/models/user_profile.dart';
+import 'package:flutter/foundation.dart';
+
+/// Top-level for [compute] — large JSON encoding runs off the UI isolate.
+String billieEncodeBillsJsonRows(List<Map<String, dynamic>> rows) => jsonEncode(rows);
 
 /// JSON array of bills for the Billie system prompt `{bills_data}` placeholder.
-String formatBillsDataForAi(List<Bill> bills, List<BillCategoryEntry> categories) {
+/// Heavy [jsonEncode] runs in a background isolate via [compute].
+Future<String> formatBillsDataForAiAsync(List<Bill> bills, List<BillCategoryEntry> categories) async {
   final catName = {for (final c in categories) c.id: c.name};
-  final list = bills
+  final rows = bills
       .map(
-        (b) => {
+        (b) => <String, dynamic>{
           'id': b.id,
           'name': b.name,
           'amount': b.amount,
@@ -21,7 +26,7 @@ String formatBillsDataForAi(List<Bill> bills, List<BillCategoryEntry> categories
         },
       )
       .toList();
-  return jsonEncode(list);
+  return compute(billieEncodeBillsJsonRows, rows);
 }
 
 String formatIncomeForAi(UserProfile? profile) {

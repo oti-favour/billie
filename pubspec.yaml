@@ -50,3 +50,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # Copy to secrets.json locally (see README). Required for asset bundle when not using dart-define.
+    - secrets.json

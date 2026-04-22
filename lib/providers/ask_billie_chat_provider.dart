@@ -1,11 +1,14 @@
 import 'package:billtracker/models/bill.dart';
+import 'package:billtracker/models/bill_category.dart';
+import 'package:billtracker/models/user_profile.dart';
 import 'package:billtracker/providers/bills_provider.dart';
 import 'package:billtracker/providers/categories_provider.dart';
 import 'package:billtracker/providers/user_profile_provider.dart';
 import 'package:billtracker/services/billie_ai_context.dart';
 import 'package:billtracker/services/billie_ai_response_parser.dart';
-import 'package:billtracker/services/openai_api_key.dart';
 import 'package:billtracker/services/openai_chat_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
@@ -16,7 +19,13 @@ final openAiChatServiceProvider = Provider<OpenAiChatService>((ref) {
   return s;
 });
 
-final hasOpenAiApiKeyProvider = Provider<bool>((ref) => hasOpenAiApiKeyFromDefine);
+/// OpenAI API key loaded **once** in [main] and overridden here (never re-reads [secrets.json] per message).
+/// Default `''` supports tests that omit an override until the Ask Billie screen is used.
+final openAiApiKeyCachedProvider = Provider<String>((ref) => '');
+
+final hasOpenAiApiKeyProvider = Provider<bool>((ref) {
+  return ref.watch(openAiApiKeyCachedProvider).trim().isNotEmpty;
+});
 
 final askBillieChatProvider = StateNotifierProvider<AskBillieChatNotifier, AskBillieChatState>((ref) {
   return AskBillieChatNotifier(ref);
@@ -62,77 +71,153 @@ class AskBillieChatNotifier extends StateNotifier<AskBillieChatState> {
   static const _maxBlocks = 40;
 
   Future<void> sendUserMessage(String raw) async {
+    try {
+      await _sendUserMessageImpl(raw);
+    } catch (e, st) {
+      debugPrint('[AskBillie] sendUserMessage FATAL: $e\n$st');
+      _appendErrorBubble('Something went wrong: $e');
+    }
+  }
+
+  Future<void> _sendUserMessageImpl(String raw) async {
     final text = raw.trim();
     if (text.isEmpty || state.isSending) return;
-
-    if (!hasOpenAiApiKeyFromDefine) {
-      final id = const Uuid().v4();
-      final next = [...state.blocks, AskBillieBlock.user(id, text)];
-      state = AskBillieChatState(
-        blocks: _trim(next),
-        lastError: 'Add your OpenAI API key with --dart-define or --dart-define-from-file (see README).',
-      );
-      return;
-    }
 
     final uid = const Uuid().v4();
     var blocks = [...state.blocks, AskBillieBlock.user(uid, text)];
     blocks = _trim(blocks);
     state = AskBillieChatState(blocks: blocks, isSending: true, lastError: null);
+    debugPrint('[AskBillie] User message appended, isSending=true');
 
-    final bills = _ref.read(billsProvider);
-    final categories = _ref.read(categoriesProvider);
-    final profile = _ref.read(userProfileProvider);
-    final billsData = formatBillsDataForAi(bills, categories);
-    final income = formatIncomeForAi(profile);
-    final today = DateFormat.yMMMMEEEEd().format(DateTime.now());
-    final systemContent = billieSystemPrompt(billsData: billsData, income: income, today: today);
+    // Let the next frame paint the "thinking" row before heavier work continues.
+    await SchedulerBinding.instance.endOfFrame;
+
+    final apiKey = _ref.read(openAiApiKeyCachedProvider);
+    if (apiKey.trim().isEmpty) {
+      debugPrint('[AskBillie] API key empty after load');
+      _appendErrorBubble(
+        'No OpenAI API key found. Use --dart-define=OPENAI_API_KEY=..., '
+        '--dart-define-from-file=secrets.json, or add secrets.json as a Flutter asset (see README).',
+      );
+      return;
+    }
+
+    List<Bill> bills;
+    List<BillCategoryEntry> categories;
+    try {
+      debugPrint('[AskBillie] Reading bills + categories from providers (Hive-backed)...');
+      bills = _ref.read(billsProvider);
+      categories = _ref.read(categoriesProvider);
+      debugPrint('[AskBillie] bills=${bills.length} categories=${categories.length}');
+    } catch (e, st) {
+      debugPrint('[AskBillie] bills/categories read failed: $e\n$st');
+      _appendErrorBubble('Could not read bills from storage: $e');
+      return;
+    }
+
+    UserProfile? profile;
+    try {
+      profile = _ref.read(userProfileProvider);
+    } catch (e, st) {
+      debugPrint('[AskBillie] profile read failed: $e\n$st');
+      profile = null;
+    }
+
+    String billsData;
+    String income;
+    String today;
+    String systemContent;
+    try {
+      billsData = await formatBillsDataForAiAsync(bills, categories);
+      income = formatIncomeForAi(profile);
+      today = DateFormat.yMMMMEEEEd().format(DateTime.now());
+      systemContent = billieSystemPrompt(billsData: billsData, income: income, today: today);
+      debugPrint('[AskBillie] System prompt built (today=$today, billsData length=${billsData.length})');
+    } catch (e, st) {
+      debugPrint('[AskBillie] Building context/prompt failed: $e\n$st');
+      _appendErrorBubble('Could not build bill context: $e');
+      return;
+    }
 
     final apiMessages = <Map<String, dynamic>>[
       {'role': 'system', 'content': systemContent},
       ..._blocksToApiMessages(state.blocks),
     ];
 
+    String rawReply;
     try {
       final service = _ref.read(openAiChatServiceProvider);
-      final rawReply = await service.chatCompletion(messages: apiMessages);
-      final parsed = parseBillieAiResponse(rawReply, categories);
-      final List<AskBillieBlock> updatedBlocks;
-
-      if (parsed is BillieAiMessage) {
-        final aid = const Uuid().v4();
-        updatedBlocks = [...state.blocks, AskBillieBlock.assistant(aid, parsed.text)];
-      } else if (parsed is BillieAiAddBill) {
-        final did = const Uuid().v4();
-        updatedBlocks = [...state.blocks, AskBillieBlock.draftBill(did, parsed.introMessage, parsed.draftBill)];
-      } else if (parsed is BillieAiMarkPaid) {
-        final found = bills.any((b) => b.id == parsed.billId);
-        if (found) {
-          await _ref.read(billsProvider.notifier).markPaid(parsed.billId);
-        }
-        final mid = const Uuid().v4();
-        final confirm = found
-            ? (parsed.introMessage.isEmpty ? 'Marked that bill as paid.' : parsed.introMessage)
-            : (parsed.introMessage.isEmpty ? 'I could not find that bill in your list.' : parsed.introMessage);
-        updatedBlocks = [...state.blocks, AskBillieBlock.assistant(mid, confirm)];
-      } else {
-        updatedBlocks = [...state.blocks];
-      }
-
-      state = AskBillieChatState(blocks: _trim(updatedBlocks), isSending: false, lastError: null);
-    } on OpenAiChatException catch (e) {
-      state = AskBillieChatState(
-        blocks: state.blocks,
-        isSending: false,
-        lastError: e.message,
-      );
-    } catch (e) {
-      state = AskBillieChatState(
-        blocks: state.blocks,
-        isSending: false,
-        lastError: e.toString(),
-      );
+      debugPrint('[AskBillie] Calling OpenAI chatCompletion...');
+      rawReply = await service.chatCompletion(messages: apiMessages, apiKey: apiKey);
+      debugPrint('[AskBillie] OpenAI returned, raw length=${rawReply.length}');
+    } on OpenAiChatException catch (e, st) {
+      debugPrint('[AskBillie] OpenAiChatException: ${e.message}\n$st');
+      _appendErrorBubble(e.message);
+      return;
+    } catch (e, st) {
+      debugPrint('[AskBillie] OpenAI call failed: $e\n$st');
+      _appendErrorBubble('Network or API error: $e');
+      return;
     }
+
+    BillieAiParsed parsed;
+    try {
+      debugPrint('[AskBillie] Parsing JSON response (isolate)...');
+      parsed = await compute(
+        parseBillieAiResponseIsolate,
+        BillieParseArgs(raw: rawReply, categories: categories),
+      );
+      debugPrint('[AskBillie] Parse done: ${parsed.runtimeType}');
+    } catch (e, st) {
+      debugPrint('[AskBillie] JSON parse failed: $e\n$st');
+      _appendErrorBubble('Could not parse assistant reply: $e');
+      return;
+    }
+
+    final List<AskBillieBlock> updatedBlocks;
+    try {
+      switch (parsed) {
+        case BillieAiMessage(:final text):
+          final aid = const Uuid().v4();
+          updatedBlocks = [...state.blocks, AskBillieBlock.assistant(aid, text)];
+        case BillieAiAddBill(:final introMessage, :final draftBill):
+          final did = const Uuid().v4();
+          updatedBlocks = [...state.blocks, AskBillieBlock.draftBill(did, introMessage, draftBill)];
+        case BillieAiMarkPaid(:final introMessage, :final billId):
+          final found = bills.any((b) => b.id == billId);
+          if (found) {
+            try {
+              await _ref.read(billsProvider.notifier).markPaid(billId);
+              debugPrint('[AskBillie] markPaid ok for $billId');
+            } catch (e, st) {
+              debugPrint('[AskBillie] markPaid failed: $e\n$st');
+              _appendErrorBubble('Could not mark bill paid: $e');
+              return;
+            }
+          }
+          final mid = const Uuid().v4();
+          final confirm = found
+              ? (introMessage.isEmpty ? 'Marked that bill as paid.' : introMessage)
+              : (introMessage.isEmpty ? 'I could not find that bill in your list.' : introMessage);
+          updatedBlocks = [...state.blocks, AskBillieBlock.assistant(mid, confirm)];
+      }
+    } catch (e, st) {
+      debugPrint('[AskBillie] Applying parsed result failed: $e\n$st');
+      _appendErrorBubble('Could not apply result: $e');
+      return;
+    }
+
+    state = AskBillieChatState(blocks: _trim(updatedBlocks), isSending: false, lastError: null);
+    debugPrint('[AskBillie] send complete, blocks=${state.blocks.length}');
+  }
+
+  void _appendErrorBubble(String message) {
+    final id = const Uuid().v4();
+    state = AskBillieChatState(
+      blocks: _trim([...state.blocks, AskBillieBlock.assistant(id, message)]),
+      isSending: false,
+      lastError: null,
+    );
   }
 
   List<Map<String, dynamic>> _blocksToApiMessages(List<AskBillieBlock> blocks) {
@@ -164,31 +249,41 @@ class AskBillieChatNotifier extends StateNotifier<AskBillieChatState> {
     return blocks.sublist(blocks.length - _maxBlocks);
   }
 
-  /// Persists draft and replaces it with a short assistant confirmation.
   Future<void> confirmDraftBill(String blockId) async {
-    final idx = state.blocks.indexWhere((b) => b.id == blockId);
-    if (idx < 0) return;
-    final b = state.blocks[idx];
-    if (b.kind != AskBillieBlockKind.draftBill || b.draftBill == null) return;
+    try {
+      final idx = state.blocks.indexWhere((b) => b.id == blockId);
+      if (idx < 0) return;
+      final b = state.blocks[idx];
+      if (b.kind != AskBillieBlockKind.draftBill || b.draftBill == null) return;
 
-    await _ref.read(billsProvider.notifier).addBill(b.draftBill!);
-    final next = [
-      ...state.blocks.sublist(0, idx),
-      AskBillieBlock.assistant(const Uuid().v4(), 'Added ${b.draftBill!.name} to your bills.'),
-      ...state.blocks.sublist(idx + 1),
-    ];
-    state = AskBillieChatState(blocks: next, isSending: false, lastError: null);
+      debugPrint('[AskBillie] confirmDraftBill: persisting ${b.draftBill!.name}');
+      await _ref.read(billsProvider.notifier).addBill(b.draftBill!);
+      final next = [
+        ...state.blocks.sublist(0, idx),
+        AskBillieBlock.assistant(const Uuid().v4(), 'Added ${b.draftBill!.name} to your bills.'),
+        ...state.blocks.sublist(idx + 1),
+      ];
+      state = AskBillieChatState(blocks: next, isSending: false, lastError: null);
+    } catch (e, st) {
+      debugPrint('[AskBillie] confirmDraftBill error: $e\n$st');
+      _appendErrorBubble('Could not save bill: $e');
+    }
   }
 
   void updateDraftBill(String blockId, Bill updated) {
-    final idx = state.blocks.indexWhere((b) => b.id == blockId);
-    if (idx < 0) return;
-    final b = state.blocks[idx];
-    if (b.kind != AskBillieBlockKind.draftBill) return;
-    final intro = b.draftIntro ?? 'Updated draft:';
-    final next = [...state.blocks];
-    next[idx] = AskBillieBlock.draftBill(blockId, intro, updated);
-    state = AskBillieChatState(blocks: next, isSending: false, lastError: null);
+    try {
+      final idx = state.blocks.indexWhere((b) => b.id == blockId);
+      if (idx < 0) return;
+      final b = state.blocks[idx];
+      if (b.kind != AskBillieBlockKind.draftBill) return;
+      final intro = b.draftIntro ?? 'Updated draft:';
+      final next = [...state.blocks];
+      next[idx] = AskBillieBlock.draftBill(blockId, intro, updated);
+      state = AskBillieChatState(blocks: next, isSending: false, lastError: null);
+    } catch (e, st) {
+      debugPrint('[AskBillie] updateDraftBill error: $e\n$st');
+      _appendErrorBubble('Could not update draft: $e');
+    }
   }
 
   void clearThread() {

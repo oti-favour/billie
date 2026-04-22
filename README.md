@@ -24,6 +24,8 @@ The home screen includes a sparkle button that opens **Ask Billie**, an assistan
    flutter run --dart-define-from-file=secrets.json
    ```
 
+3. **Flutter asset** (optional): `secrets.json` is listed under `flutter.assets` in `pubspec.yaml` so the app can load a key at runtime from the asset bundle. Copy `secrets.json.example` to `secrets.json` in the project root and paste your key (the real file stays gitignored if you prefer). A `flutter pub get` / build requires that file to exist on disk when the asset is declared.
+
 The default model is `gpt-4o-mini` (see `lib/services/openai_chat_service.dart`). The assistant answers from your local data only; it does not add or edit bills automatically.
 
 ## Getting started

@@ -240,7 +240,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                           border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
                                         ),
                                         alignment: Alignment.center,
-                                        child: const Icon(LucideIcons.sparkles, size: 18, color: AppColors.primaryLight),
+                                        child: const Icon(LucideIcons.messagesSquare, size: 18, color: AppColors.primaryLight),
                                       ),
                                     ),
                                   ),

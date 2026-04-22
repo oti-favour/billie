@@ -1,7 +1,9 @@
 import 'package:billtracker/app.dart';
+import 'package:billtracker/providers/ask_billie_chat_provider.dart';
 import 'package:billtracker/providers/bills_provider.dart';
 import 'package:billtracker/services/hive_bootstrap.dart';
 import 'package:billtracker/services/notification_service.dart';
+import 'package:billtracker/services/openai_api_key_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,10 +18,14 @@ Future<void> main() async {
   final notifications = NotificationService();
   await notifications.init();
 
+  final openAiApiKey = await loadOpenAiApiKey();
+  debugPrint('[AskBillie] Startup: OpenAI key cached (non-empty=${openAiApiKey.trim().isNotEmpty})');
+
   runApp(
     ProviderScope(
       overrides: [
         notificationServiceProvider.overrideWithValue(notifications),
+        openAiApiKeyCachedProvider.overrideWithValue(openAiApiKey),
       ],
       child: const BillTrackerApp(),
     ),

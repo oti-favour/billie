@@ -22,9 +22,26 @@ class _AskBillieScreenState extends ConsumerState<AskBillieScreen> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final FocusNode _focusNode = FocusNode();
+  ProviderSubscription<AskBillieChatState>? _chatListen;
+
+  @override
+  void initState() {
+    super.initState();
+    _chatListen = ref.listenManual(askBillieChatProvider, (prev, next) {
+      if (prev?.blocks.length != next.blocks.length || prev?.isSending != next.isSending) {
+        _scrollToEnd();
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint(
+        '[AskBillie] Screen loaded (first frame); key cached=${ref.read(openAiApiKeyCachedProvider).trim().isNotEmpty}',
+      );
+    });
+  }
 
   @override
   void dispose() {
+    _chatListen?.close();
     _controller.dispose();
     _scroll.dispose();
     _focusNode.dispose();
@@ -43,11 +60,16 @@ class _AskBillieScreenState extends ConsumerState<AskBillieScreen> {
   }
 
   Future<void> _send(String text) async {
-    FocusScope.of(context).unfocus();
-    _controller.clear();
-    await ref.read(askBillieChatProvider.notifier).sendUserMessage(text);
-    if (!mounted) return;
-    _scrollToEnd();
+    try {
+      FocusScope.of(context).unfocus();
+      _controller.clear();
+      debugPrint('[AskBillie] _send: dispatching message (${text.length} chars)');
+      await ref.read(askBillieChatProvider.notifier).sendUserMessage(text);
+      if (!mounted) return;
+      _scrollToEnd();
+    } catch (e, st) {
+      debugPrint('[AskBillie] _send error: $e\n$st');
+    }
   }
 
   void _prefillSuggestion(String s) {
@@ -66,149 +88,178 @@ class _AskBillieScreenState extends ConsumerState<AskBillieScreen> {
 
   @override
   Widget build(BuildContext context) {
+    try {
+      return _buildScreen(context);
+    } catch (e, st) {
+      debugPrint('[AskBillie] build() error: $e\n$st');
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: SelectableText(
+                'Ask Billie hit a UI error.\n\n$e',
+                style: AppText.body.copyWith(color: AppColors.textPrimary),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildScreen(BuildContext context) {
     final state = ref.watch(askBillieChatProvider);
     final hasApiKey = ref.watch(hasOpenAiApiKeyProvider);
 
-    ref.listen(askBillieChatProvider, (prev, next) {
-      if (prev?.blocks.length != next.blocks.length || prev?.isSending != next.isSending) {
-        _scrollToEnd();
-      }
-    });
-
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final name = _greetingFirstName(ref);
     final itemCount = state.blocks.length + (state.isSending ? 1 : 0);
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       resizeToAvoidBottomInset: true,
-      body: Column(
-        children: [
-          SizedBox(height: MediaQuery.paddingOf(context).top),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: () {
-                    HapticFeedback.selectionClick();
-                    Navigator.of(context).maybePop();
-                  },
-                  icon: const Icon(LucideIcons.chevronLeft, color: AppColors.textPrimary),
-                  style: IconButton.styleFrom(backgroundColor: AppColors.card, shape: const CircleBorder()),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    gradient: AppColors.purpleDeepGradient,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(color: AppColors.primary.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6)),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(LucideIcons.sparkles, color: Colors.white, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text('Ask Billie', style: AppText.title.copyWith(fontSize: 17)),
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(color: AppColors.success, shape: BoxShape.circle),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        state.isSending ? 'Thinking · reading bills context' : 'Powered by your bills.',
-                        style: AppText.caption.copyWith(fontSize: 11, color: AppColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: state.blocks.isEmpty
-                ? _EmptyBody(
-                    displayName: name,
-                    onSuggestion: _prefillSuggestion,
-                    hasApiKey: hasApiKey,
-                  )
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                    itemCount: itemCount,
-                    itemBuilder: (context, i) {
-                      if (state.isSending && i == state.blocks.length) {
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 8, bottom: 8),
-                          child: Row(
-                            children: [
-                              _sparkleAvatar(),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'Thinking · reading bills context',
-                                  style: AppText.body.copyWith(color: AppColors.textMuted),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                      final b = state.blocks[i];
-                      return Padding(
-                        key: ValueKey(b.id),
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _BlockWidget(
-                          block: b,
-                          onEditDraft: (blockId, bill) => _showEditDraft(context, blockId, bill),
-                          onConfirmDraft: (blockId) async {
-                            await ref.read(askBillieChatProvider.notifier).confirmDraftBill(blockId);
-                            if (context.mounted) _scrollToEnd();
-                          },
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          if (state.lastError != null)
+      body: SafeArea(
+        top: true,
+        left: true,
+        right: true,
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
-                ),
-                child: Text(
-                  state.lastError!,
-                  style: AppText.body.copyWith(fontSize: 13, color: AppColors.danger, fontWeight: FontWeight.w600),
-                ),
+              padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(context).maybePop();
+                    },
+                    icon: const Icon(LucideIcons.chevronLeft, color: AppColors.textPrimary),
+                    style: IconButton.styleFrom(backgroundColor: AppColors.card, shape: const CircleBorder()),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: AppColors.purpleDeepGradient,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(color: AppColors.primary.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6)),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(LucideIcons.messagesSquare, color: Colors.white, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Text('Ask Billie', style: AppText.title.copyWith(fontSize: 17)),
+                            const SizedBox(width: 8),
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(color: AppColors.success, shape: BoxShape.circle),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          state.isSending ? 'Thinking · reading bills context' : 'Powered by your bills.',
+                          style: AppText.caption.copyWith(fontSize: 11, color: AppColors.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
-            child: _Composer(
-              controller: _controller,
-              focusNode: _focusNode,
-              enabled: !state.isSending,
-              onSend: () => _send(_controller.text),
+            Expanded(
+              child: ColoredBox(
+                color: AppColors.background,
+                child: state.blocks.isEmpty
+                    ? _EmptyBody(
+                        displayName: name,
+                        onSuggestion: _prefillSuggestion,
+                        hasApiKey: hasApiKey,
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                        itemCount: itemCount,
+                        itemBuilder: (context, i) {
+                          if (state.isSending && i == state.blocks.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 8, bottom: 8),
+                              child: Row(
+                                children: [
+                                  _billieChatAvatar(),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Thinking · reading bills context',
+                                      style: AppText.body.copyWith(color: AppColors.textMuted),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          final b = state.blocks[i];
+                          return Padding(
+                            key: ValueKey(b.id),
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _BlockWidget(
+                              block: b,
+                              onEditDraft: (blockId, bill) => _showEditDraft(context, blockId, bill),
+                              onConfirmDraft: (blockId) async {
+                                await ref.read(askBillieChatProvider.notifier).confirmDraftBill(blockId);
+                                if (context.mounted) _scrollToEnd();
+                              },
+                            ),
+                          );
+                        },
+                      ),
+              ),
             ),
-          ),
-        ],
+            if (state.lastError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
+                  ),
+                  child: Text(
+                    state.lastError!,
+                    style: AppText.body.copyWith(fontSize: 13, color: AppColors.danger, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            // Bottom of [Column]: stays above the keyboard via [resizeToAvoidBottomInset]; no overlay.
+            Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomSafe),
+              child: _Composer(
+                controller: _controller,
+                focusNode: _focusNode,
+                enabled: !state.isSending,
+                onSend: () => _send(_controller.text),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -265,7 +316,7 @@ class _BlockWidget extends ConsumerWidget {
   }
 }
 
-Widget _sparkleAvatar() {
+Widget _billieChatAvatar() {
   return Container(
     width: 28,
     height: 28,
@@ -275,7 +326,7 @@ Widget _sparkleAvatar() {
       boxShadow: [BoxShadow(color: AppColors.primary.withValues(alpha: 0.25), blurRadius: 8)],
     ),
     alignment: Alignment.center,
-    child: const Icon(LucideIcons.sparkles, size: 14, color: Colors.white),
+    child: const Icon(LucideIcons.messagesSquare, size: 14, color: Colors.white),
   );
 }
 
@@ -315,7 +366,7 @@ class _AssistantBubble extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sparkleAvatar(),
+        _billieChatAvatar(),
         const SizedBox(width: 10),
         Expanded(
           child: Container(
@@ -358,7 +409,7 @@ class _DraftBillCard extends ConsumerWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sparkleAvatar(),
+        _billieChatAvatar(),
         const SizedBox(width: 10),
         Expanded(
           child: Container(
@@ -373,7 +424,7 @@ class _DraftBillCard extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Icon(LucideIcons.sparkles, size: 14, color: AppColors.primaryLight),
+                    Icon(LucideIcons.messagesSquare, size: 14, color: AppColors.primaryLight),
                     const SizedBox(width: 6),
                     Text('DRAFT BILL', style: AppText.kicker.copyWith(fontSize: 10, letterSpacing: 1.2)),
                   ],
@@ -651,7 +702,7 @@ class _EmptyBody extends StatelessWidget {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child: const Icon(LucideIcons.sparkles, color: Colors.white, size: 40),
+                  child: const Icon(LucideIcons.messagesSquare, color: Colors.white, size: 40),
                 ),
               ],
             ),
